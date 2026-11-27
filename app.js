@@ -3,7 +3,13 @@
  * Three views over three exported datasets (see export_site_data_v2.py):
  *   ofat   one parameter moved at a time about the CSCM default
  *   mesh   nine refinement levels at the default
- *   calib  the adopted set against the auto-generated default, on mesh2x
+ *   calib  both calibrated models (M40, M20), each on its own mesh, against
+ *          the generated default
+ *
+ * 2026-11-27: synced with the paper. Every curve, simulated or measured, is
+ * drawn against time since its own onset (first crossing of 3% of its peak),
+ * the only alignment the paper applies; displacements come pre-filtered with
+ * the padded zero-phase Butterworth of 2026-11-25. Meshes are named M40/M20.
  *
  * Geometry arrives as binary rather than JSON: float32 vertices and uint32
  * faces, surface only and re-indexed. The damage field is one uint8 per face
@@ -271,11 +277,23 @@ function makeChart(canvas, xLabel, xMax = undefined, xMin = 0) {
 // physical rest state, which is zero, not the first sample of a 20 Hz
 // zero-phase filtered trace. The filter kernel is ~50 ms wide against a 1.6 ms
 // pre-impact record, so y[0] is already contaminated by the impact. Subtracting
-// it made the charts show a different quantity than the scores measured.
+// it made the charts show a different quantity than the misfit measured.
+function onsetOf(t, y, frac = 0.03) {
+  let peak = -Infinity;
+  for (const v of y) if (v > peak) peak = v;
+  if (!(peak > 0)) return t[0];
+  const th = frac * peak;
+  for (let i = 0; i < y.length; i++) if (y[i] >= th) return t[i];
+  return t[0];
+}
+
+// 2026-11-27: time origin at the curve's own onset (3% of its peak), the only
+// alignment the paper applies to any curve, simulated or measured.
 function points(t, y) {
   if (!t || !y) return [];
+  const t0 = onsetOf(t, y);
   const out = new Array(t.length);
-  for (let i = 0; i < t.length; i++) out[i] = { x: t[i] * 1e3, y: y[i] };
+  for (let i = 0; i < t.length; i++) out[i] = { x: (t[i] - t0) * 1e3, y: y[i] };
   return out;
 }
 
@@ -293,14 +311,14 @@ let expRef = null;        // measured reference curves, both tests
 function expPoints(testNum, channel) {
   const rec = expRef?.[`test${testNum}`]?.[channel];
   if (!rec) return [];
-  return rec.t.map((t, i) => ({ x: t * 1e3, y: rec.y[i] }));
+  return points(rec.t, rec.y);
 }
 
 function expDataset(testNum, channel) {
   const data = expPoints(testNum, channel);
   if (!data.length) return null;
-  return { label: "measured", data, borderColor: "#1d1d1f", borderWidth: 1.5,
-           borderDash: [5, 4], order: 99 };
+  return { label: "measured", data, borderColor: "rgba(214, 40, 40, 0.45)",
+           borderWidth: 3.2, order: 99 };
 }
 
 async function loadGroup(key, extra = []) {
@@ -354,6 +372,26 @@ const PARAM_LABEL = { alpha: "α", theta: "θ", lamda: "λ",
 
 const ofat = { sel: null, charts: {} };
 
+/** Why an OFAT solve is not a result, or "" if it is one. Same two checks as
+ *  the paper: energy ratio below 0.40, or impactor travel beyond 200 mm. */
+function failed(row) {
+  if (!row) return "";
+  if (row.energy_ratio < UNSOUND) return "unsound";
+  if (row.penetrated) return "penetrated";
+  return "";
+}
+
+function failNote(row) {
+  if (row.energy_ratio < UNSOUND) {
+    return `UNSOUND: energy ratio ${row.energy_ratio}. This solve shed most of its ` +
+           `energy to eroded material; it ran to completion but it is a numerical ` +
+           `failure, not a result.`;
+  }
+  return `PENETRATED: the impactor travels ${Math.round(row.travel_mm)} mm into the ` +
+         `1000 mm section and never rebounds (energy ratio ${row.energy_ratio}), so ` +
+         `the contact has been lost. A numerical failure, not a result.`;
+}
+
 /** The value this row's parameter actually takes at this multiple.
  *
  *  Computed from the row's own default rather than read off the case, because
@@ -390,9 +428,9 @@ async function initOfat() {
     plist.appendChild(b);
   }
 
-  ofat.charts.force = makeChart($("#ofat-force"), "time (ms)", 20);
-  ofat.charts.p1 = makeChart($("#ofat-p1"), "time (ms)", 150);
-  ofat.charts.p4 = makeChart($("#ofat-p4"), "time (ms)", 150);
+  ofat.charts.force = makeChart($("#ofat-force"), "time since onset (ms)", 10);
+  ofat.charts.p1 = makeChart($("#ofat-p1"), "time since onset (ms)", 150);
+  ofat.charts.p4 = makeChart($("#ofat-p4"), "time since onset (ms)", 150);
   ofat.element = await loadGroup("element").catch(() => null);
   ofat.charts.yield = makeChart($("#ofat-yield"), "J₁ (MPa)", null, null);
   ofat.charts.ss = makeChart($("#ofat-ss"), "strain (-)", null, null);
@@ -437,15 +475,11 @@ function pickOfatParam(p) {
     } else {
       b.dataset.label = label;
       const row = g.meta.cases.find((r) => r.label === label);
-      const bad = row && row.energy_ratio < UNSOUND;
+      const bad = failed(row);
       b.innerHTML = `<span class="lead">${ofatValue(g.layout, p, c)}</span>` +
-                    (bad ? `<span class="badge">unsound</span>`
+                    (bad ? `<span class="badge">${bad}</span>`
                          : `<span class="trail">${c === 1 ? "default" : `×${c}`}</span>`);
-      if (bad) {
-        b.title = `energy ratio ${row.energy_ratio}: this solve shed most of its ` +
-                  `energy to eroded material. It ran to completion but it is a ` +
-                  `numerical failure, not a data point.`;
-      }
+      if (bad) b.title = failNote(row);
       b.addEventListener("click", () => selectOfat(p, c));
       if (fallback === null || c === 1) fallback = c;
     }
@@ -467,12 +501,11 @@ async function selectOfat(p, mult) {
 
   const shownVal = ofatValue(g.layout, p, mult);
   const baseVal = ofatValue(g.layout, p, 1);
-  const warn = row && row.energy_ratio < UNSOUND
-    ? ` UNSOUND: energy ratio ${row.energy_ratio} — this solve shed most of its energy to eroded material, so its response is not a result.`
-    : "";
+  const warn = failed(row) ? " " + failNote(row) : "";
+  const mis = row && Number.isFinite(row.misfit) ? ` Misfit C = ${row.misfit.toFixed(1)}.` : "";
   $("#ofat-note").textContent = (mult === 1
-    ? `All five parameters at their auto-generated CSCM default.`
-    : `${PARAM_LABEL[p] || p} = ${shownVal}, i.e. ${mult}× its default of ${baseVal}; every other parameter unchanged.`) + warn;
+    ? `Every parameter at its generated CSCM default.`
+    : `${PARAM_LABEL[p] || p} = ${shownVal}, i.e. ${mult}× its default of ${baseVal}; every other parameter unchanged.`) + mis + warn;
 
   const spec = [["force", "force", "t_force"],
                 ["p1", "p1", "t_p1"],
@@ -488,6 +521,9 @@ async function selectOfat(p, mult) {
                 data: points(cur[tKey], cur[yKey]),
                 borderColor: SERIES[0], borderWidth: 2 });
     }
+    // As in the paper's Fig. ofat: every case against the Test 1 measurement.
+    const e = expDataset(1, { force: "force", p1: "P1", p4: "P4" }[chartKey]);
+    if (e) ds.push(e);
     setSeries(ofat.charts[chartKey], ds);
   }
   drawMaterial(p, mult);
@@ -536,7 +572,7 @@ function yieldCurve({ alpha, theta, lamda }) {
  *
  *  These are LS-DYNA evaluating its own material model on one 19.8 mm element
  *  under prescribed straining -- not the CSCM equations re-derived here. The
- *  element size is the adopted mesh's representative length, (V/N)^(1/3),
+ *  element size is the M20 mesh's representative length, (V/N)^(1/3),
  *  because CSCM regularises softening on element size and the probe has to
  *  match the mesh being probed.
  */
@@ -595,8 +631,8 @@ function drawElementPanels(p, mult) {
       : "the element survives the imposed strain");
   }
   $("#ofat-mat-note").textContent = note.join(" · ") +
-    ". One 19.8 mm element under prescribed uniaxial straining, the adopted " +
-    "mesh's own element size. The axes follow the " +
+    ". One 19.8 mm element (the M20 element size) under quasi-static " +
+    "uniaxial straining, ramped over 40 ms. The axes follow the " +
     "selected case; faint curves are the " +
     "other multiples and may run off the chart.";
 }
@@ -634,6 +670,7 @@ function drawYieldSurface(p, mult) {
 
 /* ==================================================== view: mesh convergence */
 const meshView = { on: new Set(), active: null, charts: {} };
+const MESH_NAME = { 40: "M40", 20: "M20" };
 
 async function initMesh() {
   const g = await loadGroup("mesh");
@@ -644,7 +681,7 @@ async function initMesh() {
     b.type = "button";
     b.className = "opt";
     b.innerHTML = `<span class="swatch" style="color:${SERIES[i % SERIES.length]}"></span>` +
-                  `<span class="lead">h = ${c.h_mm} mm</span>` +
+                  `<span class="lead">h = ${c.h_mm} mm${MESH_NAME[c.h_mm] ? ` · ${MESH_NAME[c.h_mm]}` : ""}</span>` +
                   (c.energy_ratio < UNSOUND ? `<span class="badge">unsound</span>`
                                             : `<span class="trail">${c.energy_ratio}</span>`);
     b.title = `${c.n_solid.toLocaleString()} concrete elements, energy ratio ${c.energy_ratio}`;
@@ -652,16 +689,15 @@ async function initMesh() {
     b.addEventListener("click", () => toggleMesh(c.label));
     list.appendChild(b);
   });
-  meshView.charts.force = makeChart($("#mesh-force"), "time (ms)", 20);
-  meshView.charts.p1 = makeChart($("#mesh-p1"), "time (ms)", 150);
-  meshView.charts.p4 = makeChart($("#mesh-p4"), "time (ms)", 150);
+  meshView.charts.force = makeChart($("#mesh-force"), "time since onset (ms)", 10);
+  meshView.charts.p1 = makeChart($("#mesh-p1"), "time since onset (ms)", 150);
+  meshView.charts.p4 = makeChart($("#mesh-p4"), "time since onset (ms)", 150);
 
-  // Start with the coarsest, the adopted level and the finest: enough to show
-  // the trend without nine curves on top of each other. The middle pick is
-  // found by h rather than by index, so it follows the adopted model instead
-  // of a position in the list.
-  const adopted = g.meta.cases.find((c) => c.h_mm === 20);
-  const picks = [g.meta.cases[0], adopted, g.meta.cases.at(-1)].filter(Boolean);
+  // Start with the coarsest, the two carried-forward levels (M40, M20) and
+  // the finest. M40/M20 are found by h, not by list position.
+  const m40 = g.meta.cases.find((c) => c.h_mm === 40);
+  const m20 = g.meta.cases.find((c) => c.h_mm === 20);
+  const picks = [g.meta.cases[0], m40, m20, g.meta.cases.at(-1)].filter(Boolean);
   picks.forEach((c) => meshView.on.add(c.label));
   meshView.active = picks.at(-1).label;
   await refreshMesh();
@@ -712,19 +748,27 @@ async function refreshMesh() {
 /* ======================================================== view: calibrated */
 const calib = { on: new Set(), active: null, charts: {} };
 
+// Paper Table tab:calibrated: means and standard deviations over five repeats
+// per test, re-evaluated with the final filter and onset-only force RMSE.
+// The default row is an M20 solve.
 const CALIB_SCORES = [
-  ["Calibrated", "96.6 ± 2.4", "60.1 ± 1.1", "36.5 ± 2.1", "5"],
-  ["CSCM auto default", "319.3 ± 18.4", "218.1 ± 11.8", "101.1 ± 14.2", "5"],
+  ["M40 calibrated", "105.3 ± 4.8", "63.5 ± 3.0", "41.7 ± 3.8", "5"],
+  ["M20 calibrated", "98.2 ± 2.7", "54.0 ± 1.6", "44.1 ± 2.2", "5"],
+  ["Generated default (M20)", "291.1 ± 17.1", "211.3 ± 16.3", "79.8 ± 5.0", "5"],
 ];
 
 // theta, alpha, E, GFC, GFT -- the five parameters the joint search moves.
 const CALIB_PARAMS = [
-  ["θ", "0.2851", "0.1909", "−33%"],
-  ["α", "13.96", "14.815", "+6%"],
-  ["E (GPa)", "25.23", "18.36", "−27%"],
-  ["GFC (MPa)", "4.515", "8.525", "+89%"],
-  ["GFT (MPa)", "0.04515", "0.12694", "+181%"],
+  ["θ", "0.2851", "0.5152", "0.1909"],
+  ["α", "13.96", "19.108", "14.815"],
+  ["E (GPa)", "25.23", "21.59", "18.36"],
+  ["GFC (MPa)", "4.515", "4.592", "8.525"],
+  ["GFT (MPa)", "0.04515", "0.07442", "0.12694"],
 ];
+
+// The paper's signature colours: M40 blue, M20 navy, default gray.
+const CALIB_COLOUR = { m40: "#2A78D6", m20: "#1B3A6B", default: "#9a9aa2" };
+const calibColour = (label) => CALIB_COLOUR[label.split("_")[0]] || SERIES[0];
 
 async function initCalib() {
   const g = await loadGroup("calib");
@@ -734,7 +778,7 @@ async function initCalib() {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "opt";
-    b.innerHTML = `<span class="swatch" style="color:${SERIES[i % SERIES.length]}"></span>` +
+    b.innerHTML = `<span class="swatch" style="color:${calibColour(c.label)}"></span>` +
                   `<span class="lead">${c.title}</span>`;
     b.dataset.label = c.label;
     b.addEventListener("click", () => toggleCalib(c.label));
@@ -743,15 +787,15 @@ async function initCalib() {
 
   const t = document.createElement("table");
   t.innerHTML =
-    `<thead><tr><th>Parameter set</th><th>J</th><th>C<sub>Test1</sub></th>
+    `<thead><tr><th>Parameter set</th><th>Joint misfit J</th><th>C<sub>Test1</sub></th>
      <th>C<sub>Test2</sub></th><th>repeats</th></tr></thead><tbody>` +
     CALIB_SCORES.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td>
      <td>${r[3]}</td><td>${r[4]}</td></tr>`).join("") + "</tbody>";
 
   const p = document.createElement("table");
   p.innerHTML =
-    `<thead><tr><th>Parameter</th><th>default</th><th>calibrated</th>
-     <th>change</th></tr></thead><tbody>` +
+    `<thead><tr><th>Parameter</th><th>default</th><th>M40</th>
+     <th>M20</th></tr></thead><tbody>` +
     CALIB_PARAMS.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td>
      <td>${r[2]}</td><td>${r[3]}</td></tr>`).join("") + "</tbody>";
 
@@ -762,9 +806,9 @@ async function initCalib() {
   const start = g.meta.cases.filter((c) => c.test === 1);
   start.forEach((c) => calib.on.add(c.label));
   calib.active = start[0]?.label ?? null;
-  calib.charts.force = makeChart($("#calib-force"), "time (ms)", 20);
-  calib.charts.p1 = makeChart($("#calib-p1"), "time (ms)", 150);
-  calib.charts.p4 = makeChart($("#calib-p4"), "time (ms)", 150);
+  calib.charts.force = makeChart($("#calib-force"), "time since onset (ms)", 10);
+  calib.charts.p1 = makeChart($("#calib-p1"), "time since onset (ms)", 150);
+  calib.charts.p4 = makeChart($("#calib-p4"), "time since onset (ms)", 150);
   await refreshCalib();
 }
 
@@ -803,7 +847,8 @@ async function refreshCalib() {
       const cu = g.curves[c.label];
       if (!cu) return;
       ds.push({ label: c.title, data: points(cu[tKey], cu[yKey]),
-                borderColor: SERIES[i % SERIES.length],
+                borderColor: calibColour(c.label),
+                borderDash: c.label.startsWith("m40") ? [6, 3] : [],
                 borderWidth: c.label === calib.active ? 2.4 : 1.5 });
     });
     if (expTest) {
@@ -813,7 +858,7 @@ async function refreshCalib() {
     setSeries(calib.charts[chartKey], ds);
   }
   $(".chart-card .hint", $("#view-calib")).textContent =
-    expTest ? `measurement dashed (Test ${expTest})` : "no measurement shown";
+    expTest ? `measurement in red (Test ${expTest})` : "no measurement shown";
   const row = g.meta.cases.find((c) => c.label === calib.active);
   $("#calib-active-label").textContent = row ? row.title : "";
   await showDamage("calib", g, row);
@@ -859,7 +904,7 @@ function main() {
   for (const k of Object.keys(INIT)) views[k] = new PierView($(`#${k}-damage`));
   $$("#view-tabs button").forEach((b) =>
     b.addEventListener("click", () => showView(b.dataset.view)));
-  $("#build-stamp").textContent = "Data exported 2026-10-29.";
+  $("#build-stamp").textContent = "Data exported 2026-11-27, matching the submitted manuscript.";
   // The view lives in the hash so a tab can be linked to directly.
   window.addEventListener("hashchange", () => showView(location.hash.slice(1), false));
   showView(location.hash.slice(1) || "ofat");

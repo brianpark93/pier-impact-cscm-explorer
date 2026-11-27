@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>RC Pier Impact — CSCM Explorer</title>
-<meta name="description" content="Interactive companion to the CSCM calibration report for RC pier impact: parameter sensitivity, mesh convergence and the calibrated model.">
+<meta name="description" content="Interactive companion to the CSCM calibration paper for RC pier impact: one-at-a-time sensitivity, mesh refinement and the two calibrated models.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏗️</text></svg>">
 <link rel="stylesheet" href="style.css">
 <script src="vendor/chart.umd.js"></script>
@@ -26,8 +26,8 @@
   </div>
   <nav class="segmented" id="view-tabs" role="tablist">
     <button type="button" data-view="ofat" class="active" role="tab">Sensitivity</button>
-    <button type="button" data-view="mesh" role="tab">Mesh convergence</button>
-    <button type="button" data-view="calib" role="tab">Calibrated model</button>
+    <button type="button" data-view="mesh" role="tab">Mesh refinement</button>
+    <button type="button" data-view="calib" role="tab">Calibrated models</button>
   </nav>
 </header>
 
@@ -48,15 +48,16 @@
           <p class="note" id="ofat-note"></p>
         </div>
         <p class="side-intro">
-          Every parameter is held at its auto-generated CSCM default and one is
-          moved at a time, on Test&nbsp;1, on the adopted mesh. Cells marked
-          inadmissible violate CSCM's requirement that
-          &alpha;&nbsp;&gt;&nbsp;&lambda;, and the solver rejects them before it
-          starts. Cells marked <b>unsound</b> ran to completion but shed more
-          than 60% of their energy to eroded material, so they are numerical
-          failures rather than data points &mdash; and one of them produces the
-          best-looking score in the whole study, which is the reason the flag
-          is shown.
+          Every parameter is held at its generated CSCM default and one is
+          moved to 0.25, 0.5, 2 or 4 times it, on Test&nbsp;1, on M20
+          (<i>h</i>&nbsp;=&nbsp;20&nbsp;mm). Values marked inadmissible violate
+          CSCM's requirement that &alpha;&nbsp;&gt;&nbsp;&lambda;, and the
+          solver rejects them before it starts. Values marked <b>unsound</b>
+          end with an energy ratio below 0.40, and <b>penetrated</b> means the
+          impactor travels more than 200&nbsp;mm into the pier. Both ran to
+          completion but are numerical failures, not results; one of them
+          (&theta;&nbsp;&times;&nbsp;0.5) has the lowest misfit of the whole
+          study, which is why the flags are shown.
         </p>
       </aside>
 
@@ -115,9 +116,12 @@
           <div id="mesh-list" class="stack"></div>
         </div>
         <p class="side-intro">
-          Nine refinement levels at the CSCM default, named by representative
-          element length <em>h</em> = (V/N)<sup>1/3</sup>. Click to show or hide a
-          level; click one that is already on to draw it in 3D. Levels flagged
+          Nine refinement levels at the generated CSCM default, on Test&nbsp;1
+          without gravity, named by representative element length
+          <em>h</em> = (V/N)<sup>1/3</sup>. The two levels carried through the
+          paper are M40 (<i>h</i>&nbsp;=&nbsp;40&nbsp;mm) and M20
+          (<i>h</i>&nbsp;=&nbsp;20&nbsp;mm). Click to show or hide a level;
+          click one that is already on to draw it in 3D. Levels flagged
           <strong>unsound</strong> lose so much energy to deleted elements that
           they are numerical failures, not data points.
         </p>
@@ -134,7 +138,7 @@
           <div class="scale-bar"><span>intact</span><i></i><span>failed</span></div>
         </div>
         <div class="card chart-card">
-          <div class="card-head"><h2>Response</h2><span class="hint">excursion from rest</span></div>
+          <div class="card-head"><h2>Response</h2><span class="hint">displacement from rest, time since onset</span></div>
           <div class="chart-grid">
             <div><h3>Impact force (kN)</h3><div class="chart-box"><canvas id="mesh-force"></canvas></div></div>
             <div><h3>P1 displacement, near top &middot; 4800 mm (mm)</h3><div class="chart-box"><canvas id="mesh-p1"></canvas></div></div>
@@ -156,11 +160,12 @@
           <div id="calib-list" class="stack"></div>
         </div>
         <p class="side-intro">
-          One parameter set is fitted to both tests at once, on the adopted
-          mesh (<i>h</i>&nbsp;=&nbsp;20&nbsp;mm). The two tests differ only in
-          impact velocity, so a set that had to change between them would not
-          be a material calibration. The auto-generated default is drawn
-          alongside for contrast, on the same mesh and the same score.
+          One parameter set per mesh is fitted to Tests&nbsp;1 and&nbsp;2 at
+          once, M40 and M20 each on its own mesh. The two tests load the same
+          concrete, so a set that had to change between them would not be a
+          material calibration. The generated default, solved on M20, is drawn
+          alongside for contrast. Each curve is a repeat within one standard
+          deviation of the mean of five, not the best of them.
         </p>
       </aside>
 
@@ -182,16 +187,15 @@
             <div><h3>P4 displacement, impact height &middot; 1500 mm (mm)</h3><div class="chart-box"><canvas id="calib-p4"></canvas></div></div>
           </div>
           <p class="note">
-            Displacements are low-passed at 20&nbsp;Hz and drawn from the
-            physical rest position, which is zero &mdash; the same baseline the
-            score measures them against, not the first sample of the filtered
-            trace. The digitised measurements carry no absolute level and are
-            centred on their own mid-range, so amplitude and period are
-            comparable between the curves but absolute offset is not.
+            Displacements are low-passed at 20&nbsp;Hz by a zero-phase
+            Butterworth filter and drawn from the physical rest position, which
+            is zero. Every curve, simulated or measured, is shifted only in time,
+            to the first crossing of 3% of its own peak; this is the only
+            alignment the misfit applies. The force is unfiltered.
           </p>
         </div>
         <div class="card full">
-          <div class="card-head"><h2>Scores</h2><span class="hint">five repeats per test, not single solves</span></div>
+          <div class="card-head"><h2>Misfit</h2><span class="hint">lower is better; five repeats per test, not single solves</span></div>
           <div id="calib-table"></div>
         </div>
       </section>
@@ -203,8 +207,11 @@
 
 <footer>
   <p>
-    Companion to the CSCM calibration report for RC pier impact under lateral
-    impactor loading. Simulations run in LS-DYNA with <code>*MAT_CSCM</code>.
+    Companion to the paper on calibrating the CSCM concrete model for an RC
+    pier under lateral impact, against Tests&nbsp;1 and&nbsp;2 of Chen et
+    al.&nbsp;(2022). Simulations run in LS-DYNA with
+    <code>*MAT_CSCM_CONCRETE</code>. Contains no result that is not in the
+    paper.
   </p>
   <p class="muted" id="build-stamp"></p>
 </footer>
