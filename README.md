@@ -50,8 +50,8 @@ test.
 | θ | 0.2851 | 0.5152 | 0.1909 |
 | α | 13.96 | 19.108 | 14.815 |
 | *E* (GPa) | 25.23 | 21.59 | 18.36 |
-| GFC (MPa) | 4.515 | 4.592 | 8.525 |
-| GFT (MPa) | 0.04515 | 0.07442 | 0.12694 |
+| GFC (N/mm) | 4.515 | 4.592 | 8.525 |
+| GFT (N/mm) | 0.04515 | 0.07442 | 0.12694 |
 
 LS-DYNA's shared-memory reduction order is not deterministic here, so
 byte-identical decks return different results. The curves served for each
